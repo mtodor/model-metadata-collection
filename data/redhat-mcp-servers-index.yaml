@@ -8,3 +8,5 @@ mcp_servers:
     input_path: input/mcp_servers/redhat/insights-mcp-server.yaml
   - name: com.redhat/rhoai-mcp-server
     input_path: input/mcp_servers/redhat/rhoai-mcp-server.yaml
+  - name: com.redhat/acs-mcp-server
+    input_path: input/mcp_servers/redhat/acs-mcp-server.yaml

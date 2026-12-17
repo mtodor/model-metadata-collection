@@ -1,0 +1,350 @@
+name: com.redhat/acs-mcp-server
+display_name: Red Hat Advanced Cluster Security MCP Server
+provider: Red Hat
+license: apache-2.0
+license_link: https://www.apache.org/licenses/LICENSE-2.0
+description: Technology Preview MCP server for Red Hat Advanced Cluster Security for Kubernetes (ACS). Lets AI agents list the clusters secured by ACS and find where a vulnerability (CVE, RHSA, GHSA, and more) is detected across deployments, nodes, and Kubernetes orchestrator components. All tools are read-only.
+readme: |-
+    # Red Hat Advanced Cluster Security MCP Server (Technology Preview)
+
+    **MCP Server Summary:**
+    Connects AI agents to Red Hat Advanced Cluster Security for Kubernetes (ACS) Central.
+    Agents can discover secured clusters and answer vulnerability questions such as
+    "Is CVE-2021-44228 detected in my clusters?" using live ACS data.
+
+    > **Technology Preview:** This MCP server is a Technology Preview feature. It is not
+    > supported with Red Hat production service level agreements (SLAs) and might not be
+    > functionally complete.
+
+    ## Features
+    - List all clusters secured by ACS
+    - Find clusters where a vulnerability affects Kubernetes orchestrator components
+      (kube-apiserver, kubelet, etcd, and so on)
+    - Find deployments whose container images contain a vulnerability, filtered by
+      cluster, namespace, or platform/user workload
+    - Find node groups whose operating system packages contain a vulnerability
+    - Supports CVE, RHSA, RHEA, RHBA, GHSA, and 20+ other vulnerability identifier formats
+    - All tools are read-only; the server does not need Kubernetes API access
+    - Optional HTTPS on the MCP endpoint
+
+    ## Prerequisites
+    - A running ACS Central (self-managed or ACS Cloud Service) reachable from the cluster
+    - An ACS API token. A role with read access, such as `Analyst`, is enough for all tools.
+      Create it in the ACS portal under **Platform Configuration > Integrations > API Token**.
+
+    ## Configuration
+    The server is configured with environment variables named `STACKROX_MCP__<SECTION>__<KEY>`.
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `STACKROX_MCP__CENTRAL__URL` | – (required) | ACS Central address as `host:port`, for example `central-stackrox.apps.example.com:443` or `central.stackrox.svc:443` |
+    | `STACKROX_MCP__TOOLS__VULNERABILITY__ENABLED` | `true` | Enables the vulnerability tools |
+    | `STACKROX_MCP__TOOLS__CONFIG_MANAGER__ENABLED` | `true` | Enables the `list_secured_clusters` tool |
+    | `STACKROX_MCP__CENTRAL__AUTH_TYPE` | `passthrough` | `passthrough` or `static` (see Authentication) |
+    | `STACKROX_MCP__CENTRAL__CA_CERT_PATH` | – | CA bundle used to verify Central, for example `/central-ca/ca.crt` |
+    | `STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY` | `false` | Skips Central certificate verification (testing only) |
+    | `STACKROX_MCP__CENTRAL__FORCE_HTTP1` | `false` | Uses the gRPC-over-HTTP/1 bridge when Central is behind an HTTP/1-only proxy or load balancer |
+    | `STACKROX_MCP__SERVER__TLS_ENABLED` | `false` | Serves the MCP endpoint over HTTPS using `/certs/tls.crt` and `/certs/tls.key` |
+
+    At least one toolset must be enabled, otherwise the server does not start. When the
+    deployment template shows `<STACKROX_MCP__TOOLS__...>` placeholders, replace them with `true`.
+
+    ## Authentication
+    **Passthrough (default).** The server holds no credentials. Every MCP client must send
+    its ACS API token in the request header `Authorization: Bearer <ACS API token>`, and the
+    server forwards it to Central. Each user sees only what their own token allows.
+
+    **Static.** Use this for clients that cannot send custom headers. Store one ACS API token
+    in a Secret and let the server use it for every request:
+
+    ```bash
+    oc create secret generic acs-mcp-api-token --from-literal=api-token=<ACS API token>
+    ```
+
+    Then, in the MCPServer resource, set `STACKROX_MCP__CENTRAL__AUTH_TYPE` to `static` and add:
+
+    ```yaml
+    - name: STACKROX_MCP__CENTRAL__API_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: acs-mcp-api-token
+          key: api-token
+    ```
+
+    Anyone who can reach the MCP endpoint then acts with this token, so restrict access to
+    the endpoint. Do not set an API token in passthrough mode; the server refuses to start.
+
+    ## Central with a private CA
+    If the Central certificate is not signed by a publicly trusted CA, put the CA in a
+    ConfigMap, mount it, and point the server at it:
+
+    ```bash
+    oc create configmap acs-central-ca --from-file=ca.crt=/path/to/central-ca.pem
+    ```
+
+    ```yaml
+    spec:
+      config:
+        env:
+          - name: STACKROX_MCP__CENTRAL__CA_CERT_PATH
+            value: /central-ca/ca.crt
+        storage:
+          - path: /central-ca
+            source:
+              type: ConfigMap
+              configMap:
+                name: acs-central-ca
+    ```
+
+    ## HTTPS on the MCP endpoint
+    The server can serve the MCP endpoint over HTTPS. It reads the certificate and key from
+    `/certs/tls.crt` and `/certs/tls.key`. On OpenShift, let the service CA generate them by
+    annotating the MCP server's Service:
+
+    ```bash
+    oc annotate service <mcp-server-service> \
+      service.beta.openshift.io/serving-cert-secret-name=acs-mcp-server-tls
+    ```
+
+    Then mount the Secret and enable TLS:
+
+    ```yaml
+    spec:
+      config:
+        env:
+          - name: STACKROX_MCP__SERVER__TLS_ENABLED
+            value: "true"
+        storage:
+          - path: /certs
+            source:
+              type: Secret
+              secret:
+                secretName: acs-mcp-server-tls
+    ```
+
+    Clients then connect with `https://`. In-cluster clients can trust the service CA bundle.
+
+    ## Example prompts
+    - "List all clusters secured by ACS."
+    - "Is CVE-2021-44228 detected in any of my clusters?"
+    - "Which deployments in namespace `backend` are affected by GHSA-jfh8-c2jp-5v3q?"
+    - "Check whether RHSA-2026:1594 is present on nodes in the production cluster."
+version: 0.2.1
+transports:
+    - http
+logo: data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiIHN0YW5kYWxvbmU9Im5vIj8+CjxzdmcKICAgeG1sbnM6ZGM9Imh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvIgogICB4bWxuczpjYz0iaHR0cDovL2NyZWF0aXZlY29tbW9ucy5vcmcvbnMjIgogICB4bWxuczpyZGY9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkvMDIvMjItcmRmLXN5bnRheC1ucyMiCiAgIHhtbG5zOnN2Zz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciCiAgIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIKICAgeG1sbnM6c29kaXBvZGk9Imh0dHA6Ly9zb2RpcG9kaS5zb3VyY2Vmb3JnZS5uZXQvRFREL3NvZGlwb2RpLTAuZHRkIgogICB4bWxuczppbmtzY2FwZT0iaHR0cDovL3d3dy5pbmtzY2FwZS5vcmcvbmFtZXNwYWNlcy9pbmtzY2FwZSIKICAgaWQ9ImI2YmRkMmI0LTUyYWItNDg4YS05YTMwLTFlNmQxZDdkZDJkNCIKICAgZGF0YS1uYW1lPSJMYXllciAxIgogICB2aWV3Qm94PSIwIDAgMTkyLjMwMDAxIDE0NiIKICAgdmVyc2lvbj0iMS4xIgogICBzb2RpcG9kaTpkb2NuYW1lPSJsb2dvLnN2ZyIKICAgd2lkdGg9IjE5Mi4zIgogICBoZWlnaHQ9IjE0NiIKICAgaW5rc2NhcGU6dmVyc2lvbj0iMC45Mi41ICgyMDYwZWMxZjlmLCAyMDIwLTA0LTA4KSI+CiAgPG1ldGFkYXRhCiAgICAgaWQ9Im1ldGFkYXRhMTUiPgogICAgPHJkZjpSREY+CiAgICAgIDxjYzpXb3JrCiAgICAgICAgIHJkZjphYm91dD0iIj4KICAgICAgICA8ZGM6Zm9ybWF0PmltYWdlL3N2Zyt4bWw8L2RjOmZvcm1hdD4KICAgICAgICA8ZGM6dHlwZQogICAgICAgICAgIHJkZjpyZXNvdXJjZT0iaHR0cDovL3B1cmwub3JnL2RjL2RjbWl0eXBlL1N0aWxsSW1hZ2UiIC8+CiAgICAgICAgPGRjOnRpdGxlPjwvZGM6dGl0bGU+CiAgICAgIDwvY2M6V29yaz4KICAgIDwvcmRmOlJERj4KICA8L21ldGFkYXRhPgogIDxzb2RpcG9kaTpuYW1lZHZpZXcKICAgICBwYWdlY29sb3I9IiNmZmZmZmYiCiAgICAgYm9yZGVyY29sb3I9IiM2NjY2NjYiCiAgICAgYm9yZGVyb3BhY2l0eT0iMSIKICAgICBvYmplY3R0b2xlcmFuY2U9IjEwIgogICAgIGdyaWR0b2xlcmFuY2U9IjEwIgogICAgIGd1aWRldG9sZXJhbmNlPSIxMCIKICAgICBpbmtzY2FwZTpwYWdlb3BhY2l0eT0iMCIKICAgICBpbmtzY2FwZTpwYWdlc2hhZG93PSIyIgogICAgIGlua3NjYXBlOndpbmRvdy13aWR0aD0iMTkyMCIKICAgICBpbmtzY2FwZTp3aW5kb3ctaGVpZ2h0PSIxMDA3IgogICAgIGlkPSJuYW1lZHZpZXcxMyIKICAgICBzaG93Z3JpZD0iZmFsc2UiCiAgICAgZml0LW1hcmdpbi10b3A9IjEiCiAgICAgZml0LW1hcmdpbi1yaWdodD0iMSIKICAgICBmaXQtbWFyZ2luLWJvdHRvbT0iMSIKICAgICBmaXQtbWFyZ2luLWxlZnQ9IjEiCiAgICAgaW5rc2NhcGU6em9vbT0iMC40NTkzMDA0MyIKICAgICBpbmtzY2FwZTpjeD0iMzA2Ljg5OTk5IgogICAgIGlua3NjYXBlOmN5PSI3MyIKICAgICBpbmtzY2FwZTp3aW5kb3cteD0iMCIKICAgICBpbmtzY2FwZTp3aW5kb3cteT0iMCIKICAgICBpbmtzY2FwZTp3aW5kb3ctbWF4aW1pemVkPSIxIgogICAgIGlua3NjYXBlOmN1cnJlbnQtbGF5ZXI9ImI2YmRkMmI0LTUyYWItNDg4YS05YTMwLTFlNmQxZDdkZDJkNCIgLz4KICA8ZGVmcwogICAgIGlkPSJkZWZzNCI+CiAgICA8c3R5bGUKICAgICAgIGlkPSJzdHlsZTIiPi5hNzM3NDU5Yy1lOGM3LTRhZmEtODAwOC1mNmNmZDE1Y2NkYTJ7ZmlsbDojZTAwO308L3N0eWxlPgogIDwvZGVmcz4KICA8cGF0aAogICAgIGNsYXNzPSJhNzM3NDU5Yy1lOGM3LTRhZmEtODAwOC1mNmNmZDE1Y2NkYTIiCiAgICAgZD0ibSAxMjgsODQgYyAxMi41LDAgMzAuNiwtMi42IDMwLjYsLTE3LjUgYSAxOS41MywxOS41MyAwIDAgMCAtMC4zLC0zLjQgTCAxNTAuOSwzMC43IEMgMTQ5LjIsMjMuNiAxNDcuNywyMC4zIDEzNS4yLDE0LjEgMTI1LjUsOS4xIDEwNC40LDEgOTguMSwxIDkyLjIsMSA5MC41LDguNSA4My42LDguNSA3Ni45LDguNSA3MiwyLjkgNjUuNywyLjkgYyAtNiwwIC05LjksNC4xIC0xMi45LDEyLjUgMCwwIC04LjQsMjMuNyAtOS41LDI3LjIgYSA2LjE1LDYuMTUgMCAwIDAgLTAuMiwxLjkgQyA0Myw1My43IDc5LjMsODMuOSAxMjgsODQgbSAzMi41LC0xMS40IGMgMS43LDguMiAxLjcsOS4xIDEuNywxMC4xIDAsMTQgLTE1LjcsMjEuOCAtMzYuNCwyMS44IEMgNzksMTA0LjUgMzguMSw3Ny4xIDM4LjEsNTkgYSAxOC4zNSwxOC4zNSAwIDAgMSAxLjUsLTcuMyBDIDIyLjgsNTIuNSAxLDU1LjUgMSw3NC43IDEsMTA2LjIgNzUuNiwxNDUgMTM0LjYsMTQ1IGMgNDUuMywwIDU2LjcsLTIwLjUgNTYuNywtMzYuNyAwLC0xMi43IC0xMSwtMjcuMSAtMzAuOCwtMzUuNyIKICAgICBpZD0icGF0aDgiCiAgICAgaW5rc2NhcGU6Y29ubmVjdG9yLWN1cnZhdHVyZT0iMCIKICAgICBzdHlsZT0iZmlsbDojZWUwMDAwIiAvPgogIDxwYXRoCiAgICAgZD0ibSAxNjAuNSw3Mi42IGMgMS43LDguMiAxLjcsOS4xIDEuNywxMC4xIDAsMTQgLTE1LjcsMjEuOCAtMzYuNCwyMS44IEMgNzksMTA0LjUgMzguMSw3Ny4xIDM4LjEsNTkgYSAxOC4zNSwxOC4zNSAwIDAgMSAxLjUsLTcuMyBsIDMuNywtOS4xIGEgNi4xNSw2LjE1IDAgMCAwIC0wLjIsMS45IGMgMCw5LjIgMzYuMywzOS40IDg0LjksMzkuNCAxMi41LDAgMzAuNiwtMi42IDMwLjYsLTE3LjUgQSAxOS41MywxOS41MyAwIDAgMCAxNTguMyw2MyBaIgogICAgIGlkPSJwYXRoMTAiCiAgICAgaW5rc2NhcGU6Y29ubmVjdG9yLWN1cnZhdHVyZT0iMCIgLz4KPC9zdmc+Cg==
+documentationUrl: https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_security_for_kubernetes
+repositoryUrl: https://github.com/stackrox/stackrox-mcp
+sourceCode: stackrox/stackrox-mcp
+publishedDate: "2026-07-09T00:00:00Z"
+deploymentMode: local
+tools:
+    - name: list_secured_clusters
+      description: List all clusters secured by Red Hat Advanced Cluster Security (ACS). Returns cluster IDs, names, and types. Use this tool to discover available clusters.
+      accessType: read_only
+      parameters:
+        - name: offset
+          type: integer
+          description: Starting index for pagination (0-based). When using pagination, always provide both offset and limit together. Default 0.
+          required: false
+        - name: limit
+          type: integer
+          description: Maximum number of clusters to return. When using pagination, always provide both limit and offset together. Use 0 for unlimited (default).
+          required: false
+    - name: get_clusters_with_orchestrator_cve
+      description: Get list of clusters secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in Kubernetes orchestrator components (kube-apiserver, kubelet, etcd, etc.). Supports CVE, RHSA, RHEA, RHBA identifiers.
+      accessType: read_only
+      parameters:
+        - name: cveName
+          type: string
+          description: Vulnerability identifier to filter clusters. Supported formats are CVE, RHSA, RHEA, RHBA (e.g., CVE-2021-44228, RHSA-2026:1594).
+          required: true
+        - name: filterClusterId
+          type: string
+          description: Optional cluster ID to verify if the vulnerability is detected in a specific cluster. Cannot be used together with filterClusterName.
+          required: false
+        - name: filterClusterName
+          type: string
+          description: Optional cluster name to verify if the vulnerability is detected in a specific cluster. Cannot be used together with filterClusterId.
+          required: false
+    - name: get_deployments_for_cve
+      description: Get list of deployments secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in application or platform container images. Supports CVE, GHSA, and 22+ other vulnerability identifier formats.
+      accessType: read_only
+      parameters:
+        - name: cveName
+          type: string
+          description: Vulnerability identifier to filter deployments. Supported formats include CVE, GHSA, GO, PYSEC, RUSTSEC, ALAS, RHSA, RHEA, RHBA, and more (e.g., CVE-2021-44228, GHSA-xxxx-xxxx-xxxx, RHSA-2026:1594).
+          required: true
+        - name: filterClusterId
+          type: string
+          description: Optional cluster ID to filter deployments. Cannot be used together with filterClusterName.
+          required: false
+        - name: filterClusterName
+          type: string
+          description: Optional cluster name to filter deployments. Cannot be used together with filterClusterId.
+          required: false
+        - name: filterNamespace
+          type: string
+          description: Optional namespace to filter deployments.
+          required: false
+        - name: filterPlatform
+          type: string
+          description: 'Optional platform filter: NO_FILTER (default), USER_WORKLOAD (user workload deployments), or PLATFORM (platform deployments).'
+          required: false
+        - name: includeDetectedImages
+          type: boolean
+          description: Whether to include detected image names for each deployment (default false). This may significantly increase response time.
+          required: false
+        - name: cursor
+          type: string
+          description: Cursor for the next page, as returned by the server.
+          required: false
+    - name: get_nodes_for_cve
+      description: Get aggregated node groups secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in node operating system packages, grouped by cluster and OS image. Supports CVE, RHSA, RHEA, RHBA identifiers.
+      accessType: read_only
+      parameters:
+        - name: cveName
+          type: string
+          description: Vulnerability identifier to filter nodes. Supported formats are CVE, RHSA, RHEA, RHBA (e.g., CVE-2021-44228, RHSA-2026:1594).
+          required: true
+        - name: filterClusterId
+          type: string
+          description: Optional cluster ID to filter nodes. Cannot be used together with filterClusterName.
+          required: false
+        - name: filterClusterName
+          type: string
+          description: Optional cluster name to filter nodes. Cannot be used together with filterClusterId.
+          required: false
+artifacts:
+    - uri: oci://registry.redhat.io/agentic-cluster-security-suite-tech-preview/acs-mcp-server-rhel9:0.2
+      createTimeSinceEpoch: "1793105206000"
+      lastUpdateTimeSinceEpoch: "1793105207000"
+runtimeMetadata:
+    capabilities:
+        requiresFileSystem: false
+        requiresGPU: false
+        requiresNetwork: true
+    defaultPort: 8080
+    healthEndpoints:
+        liveness: /health
+        readiness: /health
+    mcpPath: /mcp
+    optionalEnvironmentVariables:
+        - defaultValue: passthrough
+          description: passthrough or static
+          name: STACKROX_MCP__CENTRAL__AUTH_TYPE
+          required: false
+          type: string
+        - defaultValue: "false"
+          description: Skip verification of the Central TLS certificate (testing only)
+          name: STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY
+          required: false
+          type: string
+        - defaultValue: "false"
+          description: Use the gRPC-over-HTTP/1 bridge for HTTP/1-only proxies
+          name: STACKROX_MCP__CENTRAL__FORCE_HTTP1
+          required: false
+          type: string
+        - defaultValue: "false"
+          description: Serve the MCP endpoint over HTTPS
+          name: STACKROX_MCP__SERVER__TLS_ENABLED
+          required: false
+          type: string
+    prerequisites:
+        customResources:
+            - 'Optional: ConfigMap with key ca.crt mounted at /central-ca when ACS Central uses a private CA; set STACKROX_MCP__CENTRAL__CA_CERT_PATH=/central-ca/ca.crt'
+            - 'Optional: TLS Secret (tls.crt, tls.key) mounted at /certs to serve HTTPS; set STACKROX_MCP__SERVER__TLS_ENABLED=true'
+        environmentVariables:
+            - description: ACS Central address as host:port without a scheme, for example central-stackrox.apps.example.com:443
+              example: central-stackrox.apps.example.com:443
+              name: STACKROX_MCP__CENTRAL__URL
+              required: true
+              type: string
+            - default: "true"
+              defaultValue: "true"
+              description: Set to true to enable the vulnerability tools (get_clusters_with_orchestrator_cve, get_deployments_for_cve, get_nodes_for_cve)
+              name: STACKROX_MCP__TOOLS__VULNERABILITY__ENABLED
+              required: true
+              type: string
+            - default: "true"
+              defaultValue: "true"
+              description: Set to true to enable the configuration tools (list_secured_clusters)
+              name: STACKROX_MCP__TOOLS__CONFIG_MANAGER__ENABLED
+              required: true
+              type: string
+            - default: passthrough
+              defaultValue: passthrough
+              description: 'Central authentication: passthrough (clients send "Authorization: Bearer <ACS API token>") or static (set STACKROX_MCP__CENTRAL__API_TOKEN from a Secret)'
+              name: STACKROX_MCP__CENTRAL__AUTH_TYPE
+              required: false
+              type: string
+            - default: "false"
+              defaultValue: "false"
+              description: Skip verification of the Central TLS certificate. Use only for testing.
+              name: STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY
+              required: false
+              type: string
+            - default: "false"
+              defaultValue: "false"
+              description: Use the gRPC-over-HTTP/1 bridge when Central is behind an HTTP/1-only proxy or load balancer
+              name: STACKROX_MCP__CENTRAL__FORCE_HTTP1
+              required: false
+              type: string
+            - default: "false"
+              defaultValue: "false"
+              description: Serve the MCP endpoint over HTTPS using /certs/tls.crt and /certs/tls.key (mount a TLS Secret at /certs)
+              name: STACKROX_MCP__SERVER__TLS_ENABLED
+              required: false
+              type: string
+            - description: Path to a CA bundle used to verify Central, for example /central-ca/ca.crt (mount a CA ConfigMap at /central-ca). Leave unset to use the system trust store.
+              name: STACKROX_MCP__CENTRAL__CA_CERT_PATH
+              required: false
+              type: string
+    recommendedResources:
+        high:
+            cpu: 500m
+            memory: 1Gi
+        minimal:
+            cpu: 100m
+            memory: 256Mi
+        recommended:
+            cpu: 200m
+            memory: 500Mi
+    requiredEnvironmentVariables:
+        - description: ACS Central address as host:port without a scheme
+          example: central-stackrox.apps.example.com:443
+          name: STACKROX_MCP__CENTRAL__URL
+          required: true
+          type: string
+        - defaultValue: "true"
+          description: Set to true to enable the vulnerability tools
+          example: "true"
+          name: STACKROX_MCP__TOOLS__VULNERABILITY__ENABLED
+          required: true
+          type: string
+        - defaultValue: "true"
+          description: Set to true to enable the list_secured_clusters tool
+          example: "true"
+          name: STACKROX_MCP__TOOLS__CONFIG_MANAGER__ENABLED
+          required: true
+          type: string
+securityIndicators:
+    readOnlyTools: true
+    sast: true
+    secureEndpoint: true
+    verifiedSource: true
+customProperties:
+    architecture:
+        metadataType: MetadataStringValue
+        string_value: "[\"amd64\",\"arm64\",\"ppc64le\",\"s390x\"]"
+    kubernetes:
+        metadataType: MetadataStringValue
+        string_value: ""
+    openshift:
+        metadataType: MetadataStringValue
+        string_value: ""
+    security:
+        metadataType: MetadataStringValue
+        string_value: ""
+createTimeSinceEpoch: "1783555200000"
+lastUpdateTimeSinceEpoch: "1793105207000"
