@@ -2423,7 +2423,7 @@ mcp_servers:
       provider: Red Hat
       license: apache-2.0
       license_link: https://www.apache.org/licenses/LICENSE-2.0
-      description: Technology Preview MCP server for Red Hat Advanced Cluster Security for Kubernetes (ACS). Lets AI agents list the clusters secured by ACS and find where a vulnerability (CVE, RHSA, GHSA, and more) is detected across deployments, nodes, and Kubernetes orchestrator components. All tools are read-only.
+      description: Technology Preview MCP server for Red Hat Advanced Cluster Security for Kubernetes (ACS). All tools are read-only.
       readme: |-
         # Red Hat Advanced Cluster Security MCP Server (Technology Preview)
 
@@ -2438,61 +2438,35 @@ mcp_servers:
 
         ## Features
         - List all clusters secured by ACS
-        - Find clusters where a vulnerability affects Kubernetes orchestrator components
-          (kube-apiserver, kubelet, etcd, and so on)
         - Find deployments whose container images contain a vulnerability, filtered by
-          cluster, namespace, or platform/user workload
+          cluster, namespace, or by platform/user workload
         - Find node groups whose operating system packages contain a vulnerability
-        - Supports CVE, RHSA, RHEA, RHBA, GHSA, and 20+ other vulnerability identifier formats
-        - All tools are read-only; the server does not need Kubernetes API access
-        - Optional HTTPS on the MCP endpoint
 
         ## Prerequisites
         - A running ACS Central (self-managed or ACS Cloud Service) reachable from the cluster
         - An ACS API token. A role with read access, such as `Analyst`, is enough for all tools.
-          Create it in the ACS portal under **Platform Configuration > Integrations > API Token**.
+          Create it in the ACS UI under **Platform Configuration > Integrations > API Token**.
 
         ## Configuration
         The server is configured with environment variables named `STACKROX_MCP__<SECTION>__<KEY>`.
 
-        | Variable | Default | Description |
-        |----------|---------|-------------|
+        | Variable | Recommended | Description |
+        |----------|-------------|-------------|
         | `STACKROX_MCP__CENTRAL__URL` | – (required) | ACS Central address as `host:port`, for example `central-stackrox.apps.example.com:443` or `central.stackrox.svc:443` |
         | `STACKROX_MCP__TOOLS__VULNERABILITY__ENABLED` | `true` | Enables the vulnerability tools |
         | `STACKROX_MCP__TOOLS__CONFIG_MANAGER__ENABLED` | `true` | Enables the `list_secured_clusters` tool |
-        | `STACKROX_MCP__CENTRAL__AUTH_TYPE` | `passthrough` | `passthrough` or `static` (see Authentication) |
         | `STACKROX_MCP__CENTRAL__CA_CERT_PATH` | – | CA bundle used to verify Central, for example `/central-ca/ca.crt` |
         | `STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY` | `false` | Skips Central certificate verification (testing only) |
-        | `STACKROX_MCP__CENTRAL__FORCE_HTTP1` | `false` | Uses the gRPC-over-HTTP/1 bridge when Central is behind an HTTP/1-only proxy or load balancer |
         | `STACKROX_MCP__SERVER__TLS_ENABLED` | `false` | Serves the MCP endpoint over HTTPS using `/certs/tls.crt` and `/certs/tls.key` |
 
-        At least one toolset must be enabled, otherwise the server does not start. When the
-        deployment template shows `<STACKROX_MCP__TOOLS__...>` placeholders, replace them with `true`.
+        "Recommended" is the value this catalog entry suggests for deployment. The deployment
+        template shows placeholders for required variables; please replace them with the correct
+        values. At least one toolset must be enabled, otherwise the server does not start.
 
         ## Authentication
-        **Passthrough (default).** The server holds no credentials. Every MCP client must send
-        its ACS API token in the request header `Authorization: Bearer <ACS API token>`, and the
-        server forwards it to Central. Each user sees only what their own token allows.
-
-        **Static.** Use this for clients that cannot send custom headers. Store one ACS API token
-        in a Secret and let the server use it for every request:
-
-        ```bash
-        oc create secret generic acs-mcp-api-token --from-literal=api-token=<ACS API token>
-        ```
-
-        Then, in the MCPServer resource, set `STACKROX_MCP__CENTRAL__AUTH_TYPE` to `static` and add:
-
-        ```yaml
-        - name: STACKROX_MCP__CENTRAL__API_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: acs-mcp-api-token
-              key: api-token
-        ```
-
-        Anyone who can reach the MCP endpoint then acts with this token, so restrict access to
-        the endpoint. Do not set an API token in passthrough mode; the server refuses to start.
+        The server holds no credentials. Every AI agent must send its ACS API token in the
+        request header `Authorization: Bearer <ACS API token>`, and the server forwards it to
+        Central. Each user sees only what their own token allows.
 
         ## Central with a private CA
         If the Central certificate is not signed by a publicly trusted CA, put the CA in a
@@ -2517,16 +2491,7 @@ mcp_servers:
         ```
 
         ## HTTPS on the MCP endpoint
-        The server can serve the MCP endpoint over HTTPS. It reads the certificate and key from
-        `/certs/tls.crt` and `/certs/tls.key`. On OpenShift, let the service CA generate them by
-        annotating the MCP server's Service:
-
-        ```bash
-        oc annotate service <mcp-server-service> \
-          service.beta.openshift.io/serving-cert-secret-name=acs-mcp-server-tls
-        ```
-
-        Then mount the Secret and enable TLS:
+        To serve the MCP endpoint over HTTPS, enable TLS and mount a TLS Secret at `/certs`:
 
         ```yaml
         spec:
@@ -2542,7 +2507,13 @@ mcp_servers:
                     secretName: acs-mcp-server-tls
         ```
 
-        Clients then connect with `https://`. In-cluster clients can trust the service CA bundle.
+        On OpenShift, the service CA can create this Secret. After deploying, annotate the
+        server's Service, which has the same name as the MCPServer resource:
+
+        ```bash
+        oc annotate service <mcp-server-name> \
+          service.beta.openshift.io/serving-cert-secret-name=acs-mcp-server-tls
+        ```
 
         ## Example prompts
         - "List all clusters secured by ACS."
@@ -2572,12 +2543,12 @@ mcp_servers:
               description: Maximum number of clusters to return. When using pagination, always provide both limit and offset together. Use 0 for unlimited (default).
               required: false
         - name: get_clusters_with_orchestrator_cve
-          description: Get list of clusters secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in Kubernetes orchestrator components (kube-apiserver, kubelet, etcd, etc.). Supports CVE, RHSA, RHEA, RHBA identifiers.
+          description: Get list of clusters secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in Kubernetes orchestrator components (kube-apiserver, kubelet, etcd, etc.).
           accessType: read_only
           parameters:
             - name: cveName
               type: string
-              description: Vulnerability identifier to filter clusters. Supported formats are CVE, RHSA, RHEA, RHBA (e.g., CVE-2021-44228, RHSA-2026:1594).
+              description: Vulnerability identifier (e.g., CVE-2021-44228, RHSA-2026:1594).
               required: true
             - name: filterClusterId
               type: string
@@ -2593,7 +2564,7 @@ mcp_servers:
           parameters:
             - name: cveName
               type: string
-              description: Vulnerability identifier to filter deployments. Supported formats include CVE, GHSA, GO, PYSEC, RUSTSEC, ALAS, RHSA, RHEA, RHBA, and more (e.g., CVE-2021-44228, GHSA-xxxx-xxxx-xxxx, RHSA-2026:1594).
+              description: Vulnerability identifier (e.g., CVE-2021-44228, GHSA-xxxx-xxxx-xxxx, RHSA-2026:1594).
               required: true
             - name: filterClusterId
               type: string
@@ -2620,12 +2591,12 @@ mcp_servers:
               description: Cursor for the next page, as returned by the server.
               required: false
         - name: get_nodes_for_cve
-          description: Get aggregated node groups secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in node operating system packages, grouped by cluster and OS image. Supports CVE, RHSA, RHEA, RHBA identifiers.
+          description: Get aggregated node groups secured by Red Hat Advanced Cluster Security (ACS) where a specified vulnerability is detected in node operating system packages, grouped by cluster and OS image.
           accessType: read_only
           parameters:
             - name: cveName
               type: string
-              description: Vulnerability identifier to filter nodes. Supported formats are CVE, RHSA, RHEA, RHBA (e.g., CVE-2021-44228, RHSA-2026:1594).
+              description: Vulnerability identifier (e.g., CVE-2021-44228, RHSA-2026:1594).
               required: true
             - name: filterClusterId
               type: string
@@ -2650,19 +2621,9 @@ mcp_servers:
             readiness: /health
         mcpPath: /mcp
         optionalEnvironmentVariables:
-            - defaultValue: passthrough
-              description: passthrough or static
-              name: STACKROX_MCP__CENTRAL__AUTH_TYPE
-              required: false
-              type: string
             - defaultValue: "false"
               description: Skip verification of the Central TLS certificate (testing only)
               name: STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY
-              required: false
-              type: string
-            - defaultValue: "false"
-              description: Use the gRPC-over-HTTP/1 bridge for HTTP/1-only proxies
-              name: STACKROX_MCP__CENTRAL__FORCE_HTTP1
               required: false
               type: string
             - defaultValue: "false"
@@ -2692,22 +2653,10 @@ mcp_servers:
                   name: STACKROX_MCP__TOOLS__CONFIG_MANAGER__ENABLED
                   required: true
                   type: string
-                - default: passthrough
-                  defaultValue: passthrough
-                  description: 'Central authentication: passthrough (clients send "Authorization: Bearer <ACS API token>") or static (set STACKROX_MCP__CENTRAL__API_TOKEN from a Secret)'
-                  name: STACKROX_MCP__CENTRAL__AUTH_TYPE
-                  required: false
-                  type: string
                 - default: "false"
                   defaultValue: "false"
                   description: Skip verification of the Central TLS certificate. Use only for testing.
                   name: STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY
-                  required: false
-                  type: string
-                - default: "false"
-                  defaultValue: "false"
-                  description: Use the gRPC-over-HTTP/1 bridge when Central is behind an HTTP/1-only proxy or load balancer
-                  name: STACKROX_MCP__CENTRAL__FORCE_HTTP1
                   required: false
                   type: string
                 - default: "false"
@@ -2774,7 +2723,7 @@ mcp_servers:
       server_json:
         $schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
         name: com.redhat/acs-mcp-server
-        description: Technology Preview MCP server for Red Hat Advanced Cluster Security for Kubernetes (ACS). Lets AI agents list the clusters secured by ACS and find where a vulnerability (CVE, RHSA, GHSA, and more) is detected across deployments, nodes, and Kubernetes orchestrator components. All tools are read-only.
+        description: Technology Preview MCP server for Red Hat Advanced Cluster Security for Kubernetes (ACS). All tools are read-only.
         version: 0.2.1
         title: Red Hat Advanced Cluster Security MCP Server
         websiteUrl: https://docs.redhat.com/en/documentation/red_hat_advanced_cluster_security_for_kubernetes
@@ -2800,16 +2749,8 @@ mcp_servers:
                   description: Set to true to enable the configuration tools (list_secured_clusters)
                   isRequired: true
                   default: "true"
-                - name: STACKROX_MCP__CENTRAL__AUTH_TYPE
-                  description: 'Central authentication: passthrough (clients send "Authorization: Bearer <ACS API token>") or static (set STACKROX_MCP__CENTRAL__API_TOKEN from a Secret)'
-                  isRequired: false
-                  default: passthrough
                 - name: STACKROX_MCP__CENTRAL__INSECURE_SKIP_TLS_VERIFY
                   description: Skip verification of the Central TLS certificate. Use only for testing.
-                  isRequired: false
-                  default: "false"
-                - name: STACKROX_MCP__CENTRAL__FORCE_HTTP1
-                  description: Use the gRPC-over-HTTP/1 bridge when Central is behind an HTTP/1-only proxy or load balancer
                   isRequired: false
                   default: "false"
                 - name: STACKROX_MCP__SERVER__TLS_ENABLED
